@@ -1,0 +1,5 @@
+https://github.com/LilConsul/SE-SignalServer-Analyzation/blob/main/WorldMachineModel/WorldMachineModel.md
+https://github.com/SwanHtetAungPhyo/las2peer/tree/main
+
+
+our project should be based on (link) - https://github.com/mapsme/omim

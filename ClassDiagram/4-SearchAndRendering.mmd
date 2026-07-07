@@ -1,0 +1,199 @@
+%%{init: {"theme":"neutral", "themeVariables": {"fontSize":"14px", "fontFamily":"Inter, Segoe UI, Helvetica, sans-serif"}}}%%
+classDiagram
+direction LR
+
+%% ============================================================
+%% (a) OFFLINE SEARCH CLUSTER — async facade + query pipeline
+%% ============================================================
+
+class Engine {
+  +m_suggests : vector~Suggest~
+  +m_contexts : vector~Context~
+  +m_threads : vector~SimpleThread~
+  -m_messages : queue~Message~
+  -m_shutdown : bool
+  +Search(SearchParams params) weak_ptr~ProcessorHandle~
+  +SetLocale(string locale) void
+  +ClearCaches() void
+  +CacheWorldLocalities() void
+  -MainLoop(Context ctx) void
+  -DoSearch(SearchParams p, shared_ptr~ProcessorHandle~ h, Processor proc) void
+}
+
+class Processor {
+  +m_query : string
+  +m_tokens : QueryTokens
+  +m_viewport : RectD
+  +m_position : optional~PointD~
+  +m_isCategorialRequest : bool
+  -m_geocoder : Geocoder
+  -m_preRanker : PreRanker
+  -m_ranker : Ranker
+  -m_emitter : Emitter
+  +Search(SearchParams params) void
+  +SetQuery(string query) void
+  +SetViewport(RectD viewport) void
+  +SearchCoordinates() void
+  +SearchPlusCode() void
+  -InitGeocoder(GeocoderParams gp, SearchParams sp) void
+  -InitRanker(GeocoderParams gp, SearchParams sp) void
+  +IsCancelled() bool
+}
+
+class Geocoder {
+  +m_params : Params
+  +m_localitiesCaches : LocalitiesCaches
+  +GoEverywhere() void
+  +GoInViewport() void
+  +SetParams(Params params) void
+}
+
+class PreRanker {
+  -m_results : vector~PreRankerResult~
+  -m_batchSize : size_t
+  +AddResult(PreRankerResult r) void
+  +Filter(bool viewportSearch) void
+  +UpdateResults(bool lastUpdate) void
+}
+
+class Ranker {
+  -m_preRankerResults : vector~PreRankerResult~
+  -m_reverseGeocoder : ReverseGeocoder
+  -m_emitter : Emitter
+  +Init(Params p, GeocoderParams gp) void
+  +AddPreRankerResults(vector~PreRankerResult~ batch) void
+  +UpdateResults(bool lastUpdate) void
+  +MakeResult(RankerResult r, bool needAddress, bool needHighlight) Result
+  +Finish(bool cancelled) void
+}
+
+class Emitter {
+  -m_results : Results
+  -m_onResults : OnResults
+  +AddResult(Result result) void
+  +Emit() void
+  +GetResults() Results
+}
+
+class SearchParams {
+  +m_query : string
+  +m_inputLocale : string
+  +m_viewport : RectD
+  +m_position : optional~PointD~
+  +m_mode : Mode
+  +m_maxNumResults : size_t
+  +m_onStarted : OnStarted
+  +m_onResults : OnResults
+}
+
+class Result {
+  +m_name : string
+  +m_address : string
+  +m_id : FeatureID
+  +m_center : PointD
+  +m_rank : uint8_t
+  +GetString() string
+  +GetFeatureCenter() PointD
+  +GetResultType() Type
+}
+
+%% ============================================================
+%% (b) DRAPE RENDERING CLUSTER — facade + two-thread pipeline
+%% ============================================================
+
+class DrapeEngine {
+  -m_frontend : drape_ptr~FrontendRenderer~
+  -m_backend : drape_ptr~BackendRenderer~
+  -m_threadCommutator : drape_ptr~ThreadsCommutator~
+  -m_textureManager : drape_ptr~TextureManager~
+  -m_requestedTiles : drape_ptr~RequestedTiles~
+  -m_viewport : Viewport
+  +DrapeEngine(Params params)
+  +SetModelViewCenter(PointD center, int zoom, bool anim, bool track) void
+  +UpdateUserMarks(UserMarksProvider provider, bool firstTime) void
+  +AddSubroute(SubrouteConstPtr subroute) DrapeID
+  +SetRenderingEnabled(ref_ptr~GraphicsContextFactory~ f) void
+  +Resize(int w, int h) void
+}
+
+class FrontendRenderer {
+  -m_layers : array~RenderLayer~
+  -m_overlayTree : drape_ptr~OverlayTree~
+  -m_userEventStream : UserEventStream
+  -m_requestedTiles : ref_ptr~RequestedTiles~
+  -m_currentZoomLevel : int
+  +AcceptMessage(ref_ptr~Message~ msg) void
+  +RenderFrame() void
+  +RenderScene(ScreenBase modelView, bool activeFrame) void
+  +ResolveTileKeys(ScreenBase screen) TTilesCollection
+  +ProcessEvents(bool modelViewChanged, bool viewportChanged) ScreenBase
+  +OnTap(PointD pt, bool isLong) void
+}
+
+class BackendRenderer {
+  -m_model : MapDataProvider
+  -m_readManager : drape_ptr~ReadManager~
+  -m_batchersPool : drape_ptr~BatchersPool~
+  -m_requestedTiles : ref_ptr~RequestedTiles~
+  +AcceptMessage(ref_ptr~Message~ msg) void
+  +RenderFrame() void
+  +FlushGeometry(TileKey key, RenderState st, drape_ptr~RenderBucket~ buf) void
+  +RecacheGui(TWidgetsInitInfo info, bool reset) void
+}
+
+class ThreadsCommutator {
+  -m_acceptors : map~ThreadName_Acceptor~
+  +RegisterThread(ThreadName name, MessageAcceptor acceptor) void
+  +PostMessage(ThreadName name, drape_ptr~Message~ msg, MessagePriority prio) void
+}
+
+class TileKey {
+  +m_x : int
+  +m_y : int
+  +m_zoomLevel : int
+  +m_generation : uint64_t
+  +GetGlobalRect() RectD
+}
+
+%% ============================================================
+%% SHARED OFFLINE SUBSTRATE — locally downloaded MWM map files
+%% ============================================================
+
+class DataSource {
+  +GetMwmsInfo() vector~MwmInfo~
+  +GetMwmIdByCountryFile(CountryFile f) MwmId
+  +ReadFeatures(FeatureCallback fn, vector~FeatureID~ ids) void
+  +GetMwmHandleById(MwmId id) Handle
+}
+
+%% ---- Search relationships ----
+Engine "1" *-- "*" Processor : owns per-thread contexts
+Engine ..> SearchParams : accepts request
+Processor *-- "1" Geocoder : owns
+Processor *-- "1" PreRanker : owns
+Processor *-- "1" Ranker : owns
+Processor *-- "1" Emitter : owns
+Processor ..> SearchParams : reads query state
+Geocoder ..> PreRanker : emits PreRankerResults
+PreRanker ..> Ranker : forwards top-N batches
+Ranker --> Emitter : hands search Results
+Ranker ..> Result : builds via MakeResult
+Emitter "1" o-- "*" Result : collects
+Emitter ..> SearchParams : delivers via onResults
+
+%% ---- Drape relationships ----
+DrapeEngine *-- "1" FrontendRenderer : owns render thread
+DrapeEngine *-- "1" BackendRenderer : owns resource thread
+DrapeEngine *-- "1" ThreadsCommutator : owns message bus
+FrontendRenderer --> ThreadsCommutator : posts tile requests
+BackendRenderer --> ThreadsCommutator : posts flush messages
+ThreadsCommutator --> FrontendRenderer : routes to RenderThread
+ThreadsCommutator --> BackendRenderer : routes to ResourceThread
+FrontendRenderer ..> TileKey : resolves visible tiles
+BackendRenderer ..> TileKey : keys GPU geometry
+
+%% ---- Shared dependency: both engines read the same MWM files ----
+Engine --> DataSource : queries MWM features
+Geocoder --> DataSource : matches name / category tries
+Ranker --> DataSource : reverse-geocodes address
+BackendRenderer --> DataSource : reads vector features

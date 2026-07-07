@@ -1,0 +1,74 @@
+graph LR
+  %% ============================================================
+  %% USER DEVICE — self-sufficient, works fully offline
+  %% ============================================================
+  subgraph DEVICE["«device» Mobile Device — Android / iOS (offline-first)"]
+    direction TB
+
+    subgraph PROC["«executionEnvironment» OS Process: MAPS.ME app"]
+      direction TB
+      UI["«component» UI Shell<br/>Android Java • iOS Obj-C++ / Swift<br/>talks ONLY to Framework"]
+
+      subgraph ENGINE["«artifact» Native C++ Engine (libmapswithme .so / .a)"]
+        direction TB
+        FW["Framework (map/)<br/>central orchestrator"]
+        DRAPE["df::DrapeEngine<br/>vector renderer"]
+        ROUTE["routing::RoutingSession<br/>+ IndexRouter (A*)"]
+        SEARCH["search::Engine<br/>offline geocoder"]
+        STOR["storage::Storage<br/>+ CountryInfoGetter"]
+        EDIT["osm::Editor"]
+        BM["BookmarkManager"]
+      end
+    end
+
+    subgraph LOCAL["«artifact» Local Storage (device filesystem)"]
+      direction TB
+      MWM[("Downloaded *.mwm<br/>versioned country / region maps<br/>vector + search + routing sections")]
+      KML[("bookmarks *.kml<br/>+ tracks")]
+      EDITS[("edits.xml<br/>pending OSM changes")]
+      CFG[("settings.ini<br/>+ countries.txt index")]
+    end
+
+    GPU["«device» GPU<br/>OpenGL ES / Metal"]
+    GNSS["«device» GNSS Sensor<br/>GPS / GLONASS / Galileo"]
+  end
+
+  %% ============================================================
+  %% ONLINE-ONLY BACKEND / EDGE — contacted intermittently
+  %% ============================================================
+  subgraph CLOUD["ONLINE-ONLY Backend / Edge (intermittent, non-essential)"]
+    direction TB
+    CDN["«server» Map Data Server / CDN<br/>hosts versioned *.mwm + countries.txt"]
+    OSM["«server» OpenStreetMap API 0.6<br/>api.openstreetmap.org"]
+    OPT["«server» OPTIONAL Services<br/>traffic • transit • search-partner • metadata / ads"]
+  end
+
+  %% ---------- intra-process wiring (in-memory calls) ----------
+  UI -->|"Framework API calls"| FW
+  FW -->|owns| DRAPE
+  FW -->|owns| ROUTE
+  FW -->|owns| SEARCH
+  FW -->|owns| STOR
+  FW -->|owns| EDIT
+  FW -->|owns| BM
+
+  %% ---------- device buses / sensors (always available) ----------
+  DRAPE -->|"draws frames<br/>GL / Metal"| GPU
+  GNSS -->|"GNSS signal → location::GpsInfo<br/>lat / lon / speed / bearing"| FW
+
+  %% ---------- local file I/O (100% offline) ----------
+  STOR -->|"register / read"| MWM
+  DRAPE -->|"read vector features"| MWM
+  SEARCH -->|"read name & category tries"| MWM
+  ROUTE -->|"read routing graph"| MWM
+  BM -->|"load / save KML"| KML
+  EDIT -->|"persist local edits"| EDITS
+  FW -->|"read / write config"| CFG
+
+  %% ---------- network edges (dashed = online only) ----------
+  CDN -. "HTTPS chunked / resumable GET<br/>*.mwm + countries.txt" .-> STOR
+  EDIT -. "HTTPS + OAuth<br/>OSM changeset upload (XML)" .-> OSM
+  OPT  -. "HTTPS / JSON (optional)" .-> FW
+
+  classDef online stroke-dasharray:6 4,stroke-width:1px;
+  class CDN,OSM,OPT online;

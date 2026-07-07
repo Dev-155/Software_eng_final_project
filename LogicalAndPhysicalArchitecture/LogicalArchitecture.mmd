@@ -1,0 +1,114 @@
+%%{init: {'theme':'base', 'themeVariables': {'fontSize':'14px','fontFamily':'Helvetica, Arial, sans-serif'}}}%%
+flowchart TB
+
+  %% ===================== PRESENTATION / UI =====================
+  subgraph L1["1 · Presentation / UI Layer (per-platform shells)"]
+    direction LR
+    AndroidUI["Android Java UI<br/>(MwmActivity, GLSurfaceView)"]
+    iOSUI["iOS Swift / ObjC++ UI<br/>(MapViewController, Metal layer)"]
+    QtUI["Qt Desktop UI<br/>(qt/ MainWindow, DrawWidget)"]
+  end
+
+  %% ===================== APPLICATION / FACADE =====================
+  subgraph L2["2 · Application / Core Facade Layer (map/)"]
+    direction LR
+    Framework["Framework<br/>central orchestrator / facade"]
+    RoutingManager["RoutingManager"]
+    BookmarkManager["BookmarkManager"]
+    SearchAPI["SearchAPI"]
+  end
+
+  %% ===================== DOMAIN / ENGINES =====================
+  subgraph L3["3 · Domain / Engine Layer"]
+    direction LR
+    DrapeEngine["df::DrapeEngine<br/>vector-map rendering"]
+    RoutingEngine["routing::RoutingSession<br/>AsyncRouter · IndexRouter"]
+    SearchEngine["search::Engine<br/>Processor · Geocoder · Ranker"]
+    Storage["storage::Storage<br/>+ CountryInfoGetter"]
+    Editor["osm::Editor"]
+  end
+
+  %% ===================== DATA MODEL =====================
+  subgraph L4["4 · Data-Model Layer (indexer/)"]
+    direction LR
+    DataSource["DataSource / MwmSet<br/>(FeaturesFetcher)"]
+    FeatureType["FeatureType"]
+    Classificator["Classificator"]
+    IndexGraph["IndexGraph / WorldGraph<br/>(routing graph)"]
+  end
+
+  %% ===================== FOUNDATION / PLATFORM =====================
+  subgraph L5["5 · Foundation / Platform Layer"]
+    direction LR
+    Platform["Platform<br/>(file / GUI / net abstraction)"]
+    HttpClient["HttpClient"]
+    LocationService["LocationService<br/>(location::GpsInfo)"]
+    Geometry["geometry<br/>(m2, mercator)"]
+    Coding["coding<br/>(serialization)"]
+    Base["base<br/>(threads, Cancellable)"]
+  end
+
+  %% ---------- UI -> Facade (shells talk ONLY to Framework) ----------
+  AndroidUI --> Framework
+  iOSUI --> Framework
+  QtUI --> Framework
+
+  %% ---------- Framework owns the feature facades ----------
+  Framework --> RoutingManager
+  Framework --> BookmarkManager
+  Framework --> SearchAPI
+
+  %% ---------- Facade -> Engines ----------
+  Framework --> DrapeEngine
+  Framework --> Storage
+  Framework --> Editor
+  RoutingManager --> RoutingEngine
+  RoutingManager --> DrapeEngine
+  BookmarkManager --> DrapeEngine
+  SearchAPI --> SearchEngine
+
+  %% ---------- Engines -> Data model ----------
+  DrapeEngine --> DataSource
+  RoutingEngine --> IndexGraph
+  RoutingEngine --> DataSource
+  SearchEngine --> DataSource
+  SearchEngine --> Classificator
+  Storage --> DataSource
+  Editor --> DataSource
+  Editor --> FeatureType
+
+  %% ---------- Data-model internal dependencies ----------
+  DataSource --> FeatureType
+  FeatureType --> Classificator
+  IndexGraph --> DataSource
+
+  %% ---------- Data model / Engines -> Foundation ----------
+  DataSource --> Platform
+  DataSource --> Coding
+  FeatureType --> Geometry
+  FeatureType --> Coding
+  Storage --> HttpClient
+  Storage --> Platform
+  RoutingEngine --> Base
+  RoutingEngine --> Geometry
+  SearchEngine --> Base
+  DrapeEngine --> Base
+  Framework --> LocationService
+  Classificator --> Platform
+
+  %% ---------- Foundation internal ----------
+  HttpClient --> Platform
+  LocationService --> Platform
+
+  %% ---------- Styling ----------
+  classDef ui fill:#e8f0fe,stroke:#4285f4,color:#0b2545;
+  classDef facade fill:#e6f4ea,stroke:#34a853,color:#0b2545;
+  classDef engine fill:#fef7e0,stroke:#f9ab00,color:#3a2f00;
+  classDef data fill:#fce8e6,stroke:#ea4335,color:#3a0b00;
+  classDef found fill:#f3e8fd,stroke:#a142f4,color:#2a0845;
+
+  class AndroidUI,iOSUI,QtUI ui;
+  class Framework,RoutingManager,BookmarkManager,SearchAPI facade;
+  class DrapeEngine,RoutingEngine,SearchEngine,Storage,Editor engine;
+  class DataSource,FeatureType,Classificator,IndexGraph data;
+  class Platform,HttpClient,LocationService,Geometry,Coding,Base found;

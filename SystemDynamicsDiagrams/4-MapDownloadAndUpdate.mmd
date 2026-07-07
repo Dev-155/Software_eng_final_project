@@ -1,0 +1,98 @@
+sequenceDiagram
+    autonumber
+    participant U as 👤 User / UI Shell
+    participant FW as 🧭 Framework
+    participant ST as 🗂️ Storage
+    participant DL as 🌐 HttpClient / Downloader
+    participant CDN as ☁️ MapDataServer / CDN
+    participant DS as 🗃️ DataSource
+    participant DE as 🖼️ DrapeEngine
+
+    Note over U,DE: This is the ONLY online flow in MAPS.ME.<br/>Rendering, search and routing all run 100% offline against local .mwm files.
+
+    %% ============ GROUP 1: BROWSE & SELECT ============
+    rect rgb(226, 240, 255)
+    Note over ST: Country hierarchy, per-node byte size and SHA1<br/>come from the bundled countries.txt index.
+    U ->>+ FW: openDownloader() / browse country tree
+    FW ->>+ ST: GetChildren(GetRootId())
+    ST -->>- FW: vector~CountryId~ children
+    FW ->>+ ST: GetNodeAttrs(countryId, NodeAttrs&)
+    ST -->>- FW: NodeAttrs { m_mwmSize, m_status, m_downloadedBytes }
+    FW -->>- U: render tree rows (name, MB, NodeStatus)
+    Note right of U: NodeStatus: NotDownloaded / OnDisk /<br/>OnDiskOutOfDate / Downloading / Error
+    U ->>+ FW: tap "Download" (countryId)
+    FW ->> ST: DownloadNode(countryId)
+    FW -->>- U: mark row "In queue"
+    end
+
+    %% ============ GROUP 2: DOWNLOAD ============
+    rect rgb(228, 252, 235)
+    ST ->> ST: DownloadCountry(id, MapFileType::Map)<br/>enqueue m_queue → NodeStatus::InQueue
+    ST ->>+ DL: GetServersList() [metaserver]
+    DL ->>+ CDN: HTTPS GET /servers.json (mirror list)
+    CDN -->>- DL: JSON array of CDN base URLs
+    DL -->>- ST: ordered mirror list
+    ST ->>+ DL: DownloadMapFile(urls, temp={Country}.mwm.downloading)
+    Note over DL: ChunksDownloadStrategy — writes .downloading payload +<br/>.resume chunk map — each chunk is an HTTP Range request.
+
+    loop each chunk until file complete
+        DL ->> CDN: HTTPS GET /maps/{version}/{Country}.mwm<br/>Range: bytes=start-end
+        alt chunk OK
+            CDN -->> DL: 206 Partial Content (chunk bytes)
+            DL ->> ST: OnMapFileDownloadProgress(current, total)
+            ST ->> FW: m_progressFn(countryId, progress)
+            FW ->> U: update progress % + ETA
+        else network drop / 5xx / timeout
+            CDN -->> DL: timeout or 5xx
+            DL ->> DL: reconnect, resume from .resume offset<br/>failover to next mirror
+        else disk out of space
+            DL ->> ST: error kFileError (no space)
+            ST ->> FW: status → NodeStatus::Error
+            FW ->> U: show "Not enough free space"
+        end
+    end
+    DL -->>- ST: OnMapFileDownloadFinished(success, progress)
+    end
+
+    %% ============ GROUP 3: REGISTER & RENDER ============
+    rect rgb(255, 246, 230)
+    ST ->> ST: verify SHA1 + byte size vs countries.txt
+    alt hash & size valid
+        ST ->> ST: move temp → data/{version}/{Country}.mwm
+        ST ->>+ DS: RegisterMap(LocalCountryFile)
+        DS -->>- ST: { MwmId, RegResult::Success }
+        ST ->>+ FW: m_didDownload(countryId, localFile)
+        FW ->>+ DE: InvalidateRect(mwmBounds) / Invalidate()
+        DE ->>+ DS: read vector features for visible TileKeys
+        DS -->>- DE: FeatureType geometry (MWM sections)
+        DE -->> U: newly downloaded region renders in place
+        DE -->>- FW: frame updated
+        FW -->>- U: NodeStatus::OnDisk (downloaded)
+    else checksum mismatch / corrupt
+        ST ->> ST: delete temp → NodeStatus::Error
+        ST ->> FW: notify failure (offer retry)
+        FW ->> U: show "Download failed, retry"
+    end
+    end
+
+    %% ============ GROUP 4: LATER — UPDATE VIA DIFF ============
+    rect rgb(244, 236, 255)
+    Note over ST,CDN: A newer data version is published on the CDN.<br/>Local node flips to NodeStatus::OnDiskOutOfDate.
+    FW ->> U: badge "Update available"
+    U ->>+ FW: tap "Update" (countryId)
+    FW ->>+ ST: DownloadNode(countryId) [diff mode]
+    ST ->>+ DL: DownloadMapFile(urls, {Country}.mwmdiff)
+    DL ->>+ CDN: HTTPS GET /maps/{newVer}/{Country}.mwmdiff
+    CDN -->>- DL: small binary patch bytes
+    DL -->>- ST: OnDiffDownloadFinished(success)
+    ST ->> ST: diffs::Manager.ApplyDiff(old .mwm + .mwmdiff → new .mwm)
+    Note right of ST: Diffs avoid re-downloading the full country<br/>a few MB patch replaces a multi-hundred-MB file.
+    ST ->>+ DS: RegisterMap(newLocalFile) [replaces old MwmId]
+    DS -->>- ST: RegResult::Success
+    ST -->>- FW: m_didDownload(countryId, updatedFile)
+    FW ->>+ DE: Invalidate() → re-read tiles
+    DE -->>- FW: tiles refreshed with new data
+    FW -->>- U: NodeStatus::OnDisk (up to date)
+    end
+
+    Note over U,DE: Data is versioned (YYMMDD) and licensed under ODbL (OpenStreetMap).<br/>Attribution and license terms travel with every downloaded region.

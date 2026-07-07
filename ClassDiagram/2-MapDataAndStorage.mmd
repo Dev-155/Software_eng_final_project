@@ -1,0 +1,262 @@
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "13px", "fontFamily": "Segoe UI, Helvetica, Arial, sans-serif"}}}%%
+classDiagram
+    direction LR
+
+    %% ============ Orchestration ============
+    class Framework {
+        -m_featuresFetcher : FeaturesFetcher
+        -m_storage : Storage
+        -m_infoGetter : CountryInfoGetter
+        +RegisterAllMaps() void
+        +DeregisterAllMaps() void
+        +GetStorage() Storage
+        +GetDataSource() DataSource
+        +GetCountryIndex(PointD pt) CountryId
+        +SaveEditedMapObject(EditableMapObject emo) SaveResult
+        +CreateMapObject(PointD pt, uint32 type, EditableMapObject out) bool
+    }
+
+    class FeaturesFetcher {
+        -m_dataSource : FrozenDataSource
+        -m_rect : RectD
+        +GetDataSource() DataSource
+        +RegisterMap(LocalCountryFile localFile) RegResult
+        +DeregisterMap(CountryFile country) void
+        +ClearCaches() void
+    }
+
+    %% ============ Data source / MWM pool ============
+    class MwmSet {
+        <<abstract>>
+        -m_info : MwmInfoTable
+        -m_cache : ValueCache
+        +Register(LocalCountryFile localFile) RegResult
+        +Deregister(CountryFile country) bool
+        +GetMwmHandleById(MwmId id) MwmHandle
+        +GetMwmHandleByCountryFile(CountryFile cf) MwmHandle
+        +GetMwmIdByCountryFile(CountryFile cf) MwmId
+        +GetMwmsInfo(MwmInfoList out) void
+        #CreateValue(MwmInfo info) MwmValuePtr
+        #ClearCache() void
+    }
+
+    class DataSource {
+        <<abstract>>
+        +RegisterMap(LocalCountryFile localFile) RegResult
+        +DeregisterMap(CountryFile country) bool
+        +ForEachInRect(FeatureCallback fn, RectD rect, int scale) void
+        +ForEachInScale(FeatureCallback fn, int scale) void
+        +ForEachFeatureIDInRect(FeatureIdCallback fn, RectD rect, int scale) void
+        +ReadFeatures(FeatureCallback fn, FeatureIdList ids) void
+        #CreateValue(MwmInfo info) MwmValuePtr
+    }
+
+    class MwmHandle {
+        -m_mwmSet : MwmSet
+        -m_mwmId : MwmId
+        -m_value : MwmValuePtr
+        +GetValue() MwmValue
+        +IsAlive() bool
+        +GetId() MwmId
+        +GetInfo() MwmInfo
+    }
+
+    class MwmValue {
+        +m_cont : FilesContainerR
+        +m_factory : IndexFactory
+        +m_metaDeserializer : MetadataDeserializer
+        +GetHeader() DataHeader
+        +GetMwmVersion() MwmVersion
+        +GetRegionData() RegionData
+        +GetCountryFileName() string
+    }
+
+    class MwmId {
+        -m_info : MwmInfoPtr
+        +GetInfo() MwmInfoPtr
+        +IsAlive() bool
+        +IsDeregistered() bool
+        +GetName() string
+    }
+
+    %% ============ Feature model ============
+    class FeatureType {
+        -m_id : FeatureID
+        -m_limitRect : RectD
+        -m_types : Types
+        +GetID() FeatureID
+        +GetGeomType() GeomType
+        +GetTypesCount() size_t
+        +ForEachType(TypeVisitor fn) void
+        +GetLimitRect(int scale) RectD
+        +GetCenter() PointD
+        +GetReadableName() string
+        +ParseGeometry(int scale) void
+        +ParseMetadata() void
+        +GetMetadata() Metadata
+    }
+
+    class Classificator {
+        <<singleton>>
+        -m_root : ClassifObject
+        -m_mapping : IndexAndTypeMapping
+        +GetTypeByPath(StringList path) uint32
+        +GetTypeByReadableObjectName(string name) uint32
+        +GetFullObjectName(uint32 type) string
+        +GetReadableObjectName(uint32 type) string
+        +GetRoot() ClassifObject
+        +ReadClassificator(Reader r) void
+    }
+
+    %% ============ Storage / download life cycle ============
+    class Storage {
+        -m_countries : CountryTree
+        -m_queue : Queue
+        -m_localFiles : LocalFilesMap
+        -m_downloader : MapFilesDownloader
+        -m_currentVersion : int64
+        +RegisterAllLocalMaps(bool enableDiffs) void
+        +DownloadNode(CountryId countryId) void
+        +DeleteNode(CountryId countryId) void
+        +GetNodeStatus(CountryId countryId, NodeStatuses out) void
+        +GetNodeAttrs(CountryId countryId, NodeAttrs out) void
+        +CountryStatusEx(CountryId countryId) Status
+        +RetryDownloadNode(CountryId countryId) void
+        +CancelDownloadNode(CountryId countryId) void
+        +GetChildren(CountryId parent, CountriesVec out) void
+        +GetRootId() CountryId
+        +Subscribe(ChangeCountryFunction onChange, ProgressFunction onProgress) int
+    }
+
+    class Country {
+        -m_name : CountryId
+        -m_parent : CountryId
+        -m_file : CountryFile
+        -m_subtreeMwmNumber : MwmCounter
+        -m_subtreeMwmSize : MwmSize
+        +GetFile() CountryFile
+        +GetSubtreeMwmCounter() MwmCounter
+        +GetSubtreeMwmSizeBytes() MwmSize
+        +Name() CountryId
+    }
+
+    class CountryTree {
+        -m_countryTree : CountryNode
+        -m_countryTreeMap : NameToNodeMap
+        +Find(CountryId key) CountryNode
+        +FindFirst(CountryId key) CountryNode
+        +GetRoot() CountryNode
+        +AddAtDepth(int level, Country value) CountryNode
+        +Clear() void
+    }
+
+    class CountryInfoGetter {
+        -m_countries : CountryDefVec
+        -m_countryIndex : RegionsMap
+        +GetRegionCountryId(PointD pt) CountryId
+        +GetRegionsCountryId(PointD pt, CountriesVec out) void
+        +GetLimitRectForLeaf(CountryId leaf) RectD
+        +RegionIdByName(string name) CountryId
+    }
+
+    %% ============ Offline editing ============
+    class Editor {
+        <<singleton>>
+        -m_features : FeaturesContainer
+        -m_delegate : DelegatePtr
+        -m_storage : EditsStoragePtr
+        -m_notes : NotesPtr
+        +Instance() Editor
+        +LoadEdits() void
+        +Save() bool
+        +GetFeatureStatus(MwmId mwmId, uint32 index) FeatureStatus
+        +GetEditedFeature(FeatureID fid, FeatureType out) bool
+        +GetEditableProperties(FeatureType ft) EditableProperties
+        +SaveEditedMapObject(EditableMapObject emo) SaveResult
+        +DeleteFeature(FeatureID fid) void
+        +CreateMapObject(FeatureID fid, uint32 type, EditableMapObject out) bool
+        +ForEachCreatedFeature(MwmId mwmId, FeatureIdFn fn) void
+        +UploadChanges(string key, string secret, KeyValueTags tags) void
+    }
+
+    class FeatureTypeInfo {
+        -m_status : FeatureStatus
+        -m_object : EditableMapObject
+        -m_uploadStatus : string
+        -m_uploadAttemptTimestamp : Timestamp
+        -m_modificationTimestamp : Timestamp
+        +GetStatus() FeatureStatus
+    }
+
+    class EditableMapObject {
+        -m_mercator : PointD
+        -m_name : StringUtf8Multilang
+        -m_houseNumber : string
+        -m_types : FeatureTypes
+        -m_metadata : Metadata
+        -m_editableProperties : EditableProperties
+        +GetID() FeatureID
+        +SetName(string name, int8 lang) void
+        +SetHouseNumber(string house) void
+        +SetTypes(FeatureTypes types) void
+        +GetMetadata() Metadata
+        +IsValid() bool
+    }
+
+    %% ============ Enumerations ============
+    class NodeStatus {
+        <<enumeration>>
+        Undefined
+        Downloading
+        Applying
+        InQueue
+        Error
+        OnDisk
+        OnDiskOutOfDate
+        NotDownloaded
+        Partly
+    }
+
+    class FeatureStatus {
+        <<enumeration>>
+        Untouched
+        Deleted
+        Obsolete
+        Modified
+        Created
+    }
+
+    %% ============ Relationships ============
+    %% -- Orchestration --
+    Framework *-- FeaturesFetcher : owns
+    Framework --> Storage : owns and drives downloads
+    Framework --> CountryInfoGetter : owns
+    Framework ..> Editor : SaveEditedMapObject / CreateMapObject
+    Framework ..> EditableMapObject : builds and fills
+
+    %% -- Read path --
+    FeaturesFetcher *-- DataSource : m_dataSource
+    DataSource --|> MwmSet : is a
+    MwmSet "1" *-- "*" MwmValue : caches decoded
+    MwmSet "1" o-- "*" MwmId : indexes
+    MwmSet ..> MwmHandle : creates on lock
+    MwmHandle --> MwmValue : locks
+    MwmHandle --> MwmId : identifies
+    DataSource ..> FeatureType : reads
+    FeatureType ..> Classificator : resolves type ids
+
+    %% -- Storage / download --
+    Storage "1" *-- "1" CountryTree : m_countries
+    CountryTree "1" *-- "*" Country : tree nodes
+    Storage --> Country : downloads and registers
+    Storage ..> NodeStatus : reports
+    Storage ..> FeaturesFetcher : registered MWM loaded via
+    CountryInfoGetter ..> Country : maps point to region
+
+    %% -- Editing --
+    Editor "1" *-- "*" FeatureTypeInfo : m_features
+    FeatureTypeInfo *-- EditableMapObject : holds
+    FeatureTypeInfo --> FeatureStatus : tagged
+    Editor --> DataSource : reads original feature
+    Editor ..> FeatureStatus : GetFeatureStatus
+    Editor ..> EditableMapObject : consumes / produces

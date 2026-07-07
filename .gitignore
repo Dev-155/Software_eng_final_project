@@ -1,0 +1,8 @@
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+.vscode/
+*.tmp
+
+# Node (only if you ever render diagrams locally in this folder)
+node_modules/

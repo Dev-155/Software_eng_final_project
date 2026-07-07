@@ -1,0 +1,253 @@
+%%{init: {'theme':'base', 'themeVariables': {'fontSize':'13px','fontFamily':'Inter, Segoe UI, sans-serif'}}}%%
+classDiagram
+direction LR
+
+%% ===================== Orchestration (map layer) =====================
+class RoutingManager {
+  -m_routingSession : RoutingSession
+  -m_currentRouterType : RouterType
+  -m_bmManager : BookmarkManager
+  -m_drapeSubroutes : vector~DrapeID~
+  -m_extrapolator : Extrapolator
+  +BuildRoute(timeoutSec) void
+  +FollowRoute() void
+  +CloseRouting(removeRoutePoints) void
+  +SetRouter(type) void
+  +SetRouterImpl(type) void
+  +OnBuildRouteReady(route, code) void
+  +AddRoutePoint(markData) void
+  +GetRoutePoints() vector~RouteMarkData~
+  +RemoveRoutePoint(index) void
+  +GetRouteFollowingInfo(info) bool
+  +HasRouteAltitude() bool
+  +SetTurnNotificationsLocale(locale) void
+  +SetDrapeEngine(engine, is3dAllowed) void
+}
+
+%% ===================== Session state machine (routing layer) =====================
+class RoutingSession {
+  -m_router : unique_ptr~AsyncRouter~
+  -m_route : shared_ptr~Route~
+  -m_state : SessionState
+  -m_isFollowing : bool
+  -m_checkpoints : Checkpoints
+  -m_moveAwayCounter : int
+  -m_turnNotificationsMgr : NotificationManager
+  -m_routingRebuildCount : int
+  +Init(statsCb, pointCheckCb) void
+  +SetRouter(router, absentFinder) void
+  +BuildRoute(checkpoints, guides, timeoutSec) void
+  +RebuildRoute(position, readyCb, timeoutSec, state, adjust) void
+  +OnLocationPositionChanged(gpsInfo) SessionState
+  +MatchLocationToRoute(gpsInfo, matchInfo) bool
+  +GenerateNotifications(notifications) void
+  +IsNavigable() bool
+  +IsOnRoute() bool
+  +IsFinished() bool
+  +IsSpeedLimitExceeded() bool
+}
+
+%% ===================== Async wrapper + router interface =====================
+class AsyncRouter {
+  -m_thread : SimpleThread
+  -m_router : shared_ptr~IRouter~
+  -m_delegateProxy : RouterDelegateProxy
+  -m_absentRegionsFinder : AbsentRegionsFinder
+  -m_checkpoints : Checkpoints
+  -m_adjustToPrevRoute : bool
+  -m_hasRequest : bool
+  -m_routeCounter : uint64
+  +SetRouter(router, absentFinder) void
+  +CalculateRoute(checkpoints, direction, adjust, readyCb, timeoutSec) void
+  +SetGuidesTracks(guides) void
+  +ClearState() void
+  +FindClosestProjectionToRoad(point, dir, radius, proj) bool
+  -ThreadFunc() void
+  -LogCode(code, elapsed) void
+}
+
+class IRouter {
+  <<interface>>
+  +GetName() string
+  +SetGuides(guides) void
+  +CalculateRoute(checkpoints, startDirection, adjustToPrevRoute, delegate, route) RouterResultCode
+  +FindClosestProjectionToRoad(point, direction, radius, proj) bool
+  +ClearState() void
+}
+
+class IndexRouter {
+  -m_vehicleType : VehicleType
+  -m_loadAltitudes : bool
+  -m_dataSource : DataSource
+  -m_roadGraph : FeaturesRoadGraph
+  -m_estimator : EdgeEstimator
+  -m_directionsEngine : DirectionsEngine
+  -m_lastRoute : SegmentedRoute
+  -m_guides : GuidesConnections
+  +CalculateRoute(checkpoints, startDirection, adjust, delegate, route) RouterResultCode
+  +FindClosestProjectionToRoad(point, direction, radius, proj) bool
+  +DoCalculateRoute(checkpoints, startDirection, delegate, route) RouterResultCode
+  +CalculateSubrouteLeapsOnlyMode(...) RouterResultCode
+  +CalculateSubrouteJointsMode(...) RouterResultCode
+  +CalculateSubrouteNoLeapsMode(...) RouterResultCode
+  +AdjustRoute(checkpoints, startDirection, delegate, route) RouterResultCode
+}
+
+class RouterDelegate {
+  -m_progressCallback : ProgressCallback
+  -m_pointCallback : PointCheckCallback
+  -m_timeoutSec : uint32
+  +OnProgress(progress) void
+  +OnPointCheck(point) void
+  +Cancel() void
+  +IsCancelled() bool
+}
+
+%% ===================== Offline graph + map data =====================
+class IndexGraphStarter {
+  -m_graph : WorldGraph
+  -m_start : FakeVertex
+  -m_finish : FakeVertex
+  +GetGraph() WorldGraph
+  +ConvertToReal(segment) Segment
+  +CalcSegmentWeight(segment) RouteWeight
+  +GetPoint(segment, front) PointD
+  +GetRouteSegments(segments, route) void
+}
+
+class DataSource {
+  +RegisterMap(localFile) RegResult
+  +GetMwmIdByCountryFile(country) MwmId
+  +ReadFeature(fn, id) void
+  +GetMwmsInfo() vector~MwmInfo~
+}
+
+%% ===================== Route model (value types) =====================
+class Route {
+  -m_routeSegments : vector~RouteSegment~
+  -m_poly : FollowedPolyline
+  -m_routingSettings : RoutingSettings
+  -m_subrouteAttrs : vector~SubrouteAttrs~
+  +IsValid() bool
+  +GetTotalDistanceMeters() double
+  +GetTotalTimeSec() double
+  +GetCurrentTurn(dist, turn) bool
+  +GetNextTurns(turns) bool
+  +MoveIterator(gpsInfo) void
+  +GetFollowedPolyline() FollowedPolyline
+  +GetRouteSegments() vector~RouteSegment~
+}
+
+class RouteSegment {
+  -m_segment : Segment
+  -m_turn : TurnItem
+  -m_junction : Junction
+  -m_streetName : string
+  -m_distFromBeginningMeters : double
+  -m_timeFromBeginningS : double
+  -m_traffic : SpeedGroup
+  +GetJunction() Junction
+  +GetTurn() TurnItem
+  +GetDistFromBeginningMeters() double
+  +GetRoadNameInfo() RoadNameInfo
+  +GetSpeedLimit() SpeedInUnits
+}
+
+class Junction {
+  -m_point : PointD
+  -m_altitude : Altitude
+  +GetPoint() PointD
+  +GetAltitude() Altitude
+}
+
+%% ===================== Guidance =====================
+class NotificationManager {
+  -m_settings : Settings
+  -m_locale : string
+  -m_turnNotificationEnabled : bool
+  +GenerateTurnNotifications(turnsDist, notifications) void
+  +GenerateFirstNotification(info) void
+  +SetLocale(locale) void
+  +Enable(enable) void
+  +Reset() void
+}
+
+%% ===================== Enumerations =====================
+class RouterType {
+  <<enumeration>>
+  Vehicle
+  Pedestrian
+  Bicycle
+  Taxi
+  Transit
+  Count
+}
+
+class RouterResultCode {
+  <<enumeration>>
+  NoError
+  Cancelled
+  NoCurrentPosition
+  InconsistentMWMandRoute
+  RouteFileNotExist
+  StartPointNotFound
+  EndPointNotFound
+  PointsInDifferentMWM
+  RouteNotFound
+  NeedMoreMaps
+  InternalError
+  FileTooOld
+  IntermediatePointNotFound
+  TransitRouteNotFoundNoNetwork
+  TransitRouteNotFoundTooLongPedestrian
+  RouteNotFoundRedressRouteError
+  HasWarnings
+}
+
+class SessionState {
+  <<enumeration>>
+  NoValidRoute
+  RouteBuilding
+  RouteNotStarted
+  OnRoute
+  RouteNeedRebuild
+  RouteFinished
+  RouteNoFollowing
+  RouteRebuilding
+}
+
+%% ===================== Relationships =====================
+%% Orchestration
+RoutingManager --> RoutingSession : drives m_routingSession
+RoutingManager --> RouterType : m_currentRouterType
+RoutingManager ..> Route : OnBuildRouteReady(route)
+RoutingManager ..> RouterResultCode : handles outcome
+
+%% Session internals
+RoutingSession *-- "1" AsyncRouter : m_router
+RoutingSession o-- "1" Route : m_route
+RoutingSession --> SessionState : m_state
+RoutingSession *-- "1" NotificationManager : m_turnNotificationsMgr
+RoutingSession ..> RouterResultCode : reports
+
+%% Async wrapper + router hierarchy
+AsyncRouter o-- "1" IRouter : m_router
+AsyncRouter *-- "1" RouterDelegate : m_delegateProxy
+IndexRouter ..|> IRouter : realizes
+IRouter ..> Route : fills
+IRouter ..> RouterDelegate : cancellation / progress
+IRouter ..> RouterResultCode : returns
+
+%% Graph + map data
+IndexRouter --> IndexGraphStarter : builds A* graph
+IndexRouter --> DataSource : reads MWM features
+IndexGraphStarter --> DataSource : loads road geometry
+
+%% Route model composition
+Route *-- "*" RouteSegment : m_routeSegments
+RouteSegment *-- "1" Junction : m_junction
+
+%% Guidance dependency
+NotificationManager ..> RouteSegment : reads TurnItem
+
+note for IndexRouter "One IndexRouter per profile, selected by VehicleType (Car, Pedestrian, Bicycle). Transit routing layers a TransitGraph over the same starter; Taxi is delegated to an external provider."
